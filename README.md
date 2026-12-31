@@ -34,7 +34,6 @@ CodeAlpha_EcommerceStore/
 │   ├── app.js          # Storefront, cart, account, checkout, and admin interactions
 │   ├── index.html      # Storefront and account/admin dialogs
 │   └── styles.css      # Responsive application styles
-├── .env.example        # Safe template for local environment settings
 ├── .gitignore          # Excludes secrets, local database, dependencies, and uploads
 ├── package.json
 ├── package-lock.json
@@ -57,15 +56,18 @@ The SQLite database and administrator-uploaded product images are local runtime 
    npm install
    ```
 
-3. Create a local environment file from the example:
+3. Create your own `.env` file in the project root with a text editor. If `.env` already exists, keep it and do not replace or delete it. Configure the required settings and any optional settings you need:
 
    ```bash
-   cp .env.example .env
+   PORT=3000
+   SESSION_SECRET=replace-with-your-own-private-random-value-of-at-least-32-characters
+   ADMIN_EMAIL=your-admin-email@example.com
+   NODE_ENV=development
+   # DB_PATH=./backend/store.sqlite
+   TAX_RATE=0
    ```
 
-   On Windows PowerShell, use `Copy-Item .env.example .env`.
-
-4. Edit `.env`. Set `SESSION_SECRET` to a private random value of at least 32 characters and set `ADMIN_EMAIL` to the email address you will use for the administrator account. Keep `.env` private; it is ignored by Git.
+   Replace the sample session secret with your own private random value of at least 32 characters. Set `ADMIN_EMAIL` to the email address you will use for the administrator account. `PORT` defaults to `3000`; `NODE_ENV`, `DB_PATH`, and `TAX_RATE` are optional. Keep `.env` private; Git ignores it.
 
 ## Run locally
 
