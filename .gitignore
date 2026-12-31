@@ -1,0 +1,18 @@
+# Local secrets. Keep the safe template available to Git.
+.env
+.env.*
+!.env.example
+
+# Local SQLite databases and sidecar files (customer and store data).
+/backend/*.sqlite*
+/backend/*.db*
+
+# Installed packages and generated output.
+/node_modules/
+/frontend/uploads/
+*.log
+npm-debug.log*
+
+# Operating system files.
+.DS_Store
+Thumbs.db

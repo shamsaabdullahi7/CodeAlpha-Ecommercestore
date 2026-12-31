@@ -1,0 +1,21 @@
+{
+  "name": "ecommerce-store",
+  "version": "1.0.0",
+  "description": "Responsive full stack e-commerce storefront with SQLite",
+  "main": "backend/server.js",
+  "scripts": {
+    "start": "node backend/server.js",
+    "dev": "node --watch backend/server.js",
+    "seed": "node backend/seed.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "dotenv": "^16.4.7",
+    "better-sqlite3": "^11.8.1",
+    "express": "^5.3.0",
+    "express-session": "^1.18.1"
+  }
+}

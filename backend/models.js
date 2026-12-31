@@ -1,0 +1,41 @@
+const path=require('path');
+const Database=require('better-sqlite3');
+const db=new Database(process.env.DB_PATH||path.join(__dirname,'store.sqlite'));
+db.pragma('journal_mode = WAL');
+db.pragma('foreign_keys = ON');
+db.exec(`
+CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,email TEXT NOT NULL UNIQUE,password_hash TEXT NOT NULL,role TEXT NOT NULL DEFAULT 'customer' CHECK(role IN ('customer','admin')),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS sessions(sid TEXT PRIMARY KEY,sess TEXT NOT NULL,expires INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires);
+CREATE TABLE IF NOT EXISTS newsletter_subscribers(id INTEGER PRIMARY KEY AUTOINCREMENT,email TEXT NOT NULL UNIQUE,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,category TEXT NOT NULL,price REAL NOT NULL CHECK(price>=0),compareAtPrice REAL,description TEXT NOT NULL,image TEXT NOT NULL,gallery TEXT NOT NULL DEFAULT '[]',badge TEXT NOT NULL DEFAULT '',featured INTEGER NOT NULL DEFAULT 0,rating REAL NOT NULL DEFAULT 4.5,reviewCount INTEGER NOT NULL DEFAULT 0,stock INTEGER NOT NULL DEFAULT 100,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS flash_deals(id INTEGER PRIMARY KEY AUTOINCREMENT,product_id INTEGER NOT NULL UNIQUE REFERENCES products(id) ON DELETE CASCADE,discount_percent REAL NOT NULL CHECK(discount_percent>0 AND discount_percent<100),discount_price REAL NOT NULL CHECK(discount_price>=0),start_at TEXT NOT NULL,end_at TEXT NOT NULL,allocated_stock INTEGER NOT NULL CHECK(allocated_stock>0),sold_count INTEGER NOT NULL DEFAULT 0 CHECK(sold_count>=0),enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS flash_deals_window_idx ON flash_deals(enabled,start_at,end_at);
+CREATE TABLE IF NOT EXISTS cart_items(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 99),PRIMARY KEY(user_id,product_id));
+CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY AUTOINCREMENT,order_number TEXT UNIQUE,user_id INTEGER NOT NULL REFERENCES users(id),total REAL NOT NULL,subtotal REAL NOT NULL DEFAULT 0,shipping_fee REAL NOT NULL DEFAULT 0,tax REAL NOT NULL DEFAULT 0,discount REAL NOT NULL DEFAULT 0,currency TEXT NOT NULL DEFAULT 'USD',exchange_rate REAL NOT NULL DEFAULT 1,address_name TEXT NOT NULL,address_line1 TEXT NOT NULL,address_city TEXT NOT NULL,address_postal_code TEXT NOT NULL,address_country TEXT NOT NULL,shipping_method TEXT NOT NULL DEFAULT 'standard',status TEXT NOT NULL DEFAULT 'Pending',payment_status TEXT NOT NULL DEFAULT 'unpaid',inventory_status TEXT NOT NULL DEFAULT 'legacy',payment_method TEXT NOT NULL DEFAULT '',customer_email TEXT NOT NULL DEFAULT '',customer_phone TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,paid_at TEXT);
+CREATE TABLE IF NOT EXISTS order_requests(idempotency_key TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,order_id INTEGER NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS order_items(id INTEGER PRIMARY KEY AUTOINCREMENT,order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,name TEXT NOT NULL,image TEXT NOT NULL,price REAL NOT NULL,quantity INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS flash_deal_reservations(order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,deal_id INTEGER NOT NULL REFERENCES flash_deals(id),product_id INTEGER NOT NULL,quantity INTEGER NOT NULL CHECK(quantity>0),status TEXT NOT NULL DEFAULT 'reserved' CHECK(status IN ('reserved','released','consumed')),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(order_id,product_id));
+CREATE INDEX IF NOT EXISTS flash_reservations_deal_idx ON flash_deal_reservations(deal_id,status);
+CREATE TABLE IF NOT EXISTS wishlist_items(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(user_id,product_id));
+CREATE TABLE IF NOT EXISTS user_addresses(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,label TEXT NOT NULL DEFAULT 'Home',name TEXT NOT NULL,phone TEXT NOT NULL,line1 TEXT NOT NULL,city TEXT NOT NULL,postal_code TEXT NOT NULL,country TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS user_addresses_owner_idx ON user_addresses(user_id,id);
+CREATE TABLE IF NOT EXISTS product_reviews(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5),review TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(user_id,product_id));
+CREATE INDEX IF NOT EXISTS product_reviews_product_idx ON product_reviews(product_id,created_at DESC);
+CREATE TABLE IF NOT EXISTS shipping_details(id INTEGER PRIMARY KEY AUTOINCREMENT,order_id INTEGER NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,recipient_name TEXT NOT NULL,email TEXT NOT NULL,phone TEXT NOT NULL,address_line1 TEXT NOT NULL,city TEXT NOT NULL,postal_code TEXT NOT NULL,country TEXT NOT NULL,delivery_note TEXT NOT NULL DEFAULT '',tracking_number TEXT NOT NULL DEFAULT '',updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+`);
+// Upgrade databases created by earlier versions without discarding existing order history.
+const hasLegacyPayments=Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='payments'").get());
+const columns=new Set(db.prepare('PRAGMA table_info(orders)').all().map(c=>c.name));
+const upgrades={order_number:'TEXT',subtotal:'REAL NOT NULL DEFAULT 0',shipping_fee:'REAL NOT NULL DEFAULT 0',tax:'REAL NOT NULL DEFAULT 0',discount:'REAL NOT NULL DEFAULT 0',currency:"TEXT NOT NULL DEFAULT 'USD'",exchange_rate:'REAL NOT NULL DEFAULT 1',shipping_method:"TEXT NOT NULL DEFAULT 'standard'",payment_status:"TEXT NOT NULL DEFAULT 'pending'",inventory_status:"TEXT NOT NULL DEFAULT 'legacy'",payment_method:"TEXT NOT NULL DEFAULT ''",customer_email:"TEXT NOT NULL DEFAULT ''",customer_phone:"TEXT NOT NULL DEFAULT ''",paid_at:'TEXT'};
+for(const [name,type] of Object.entries(upgrades))if(!columns.has(name))db.exec(`ALTER TABLE orders ADD COLUMN ${name} ${type}`);
+if(hasLegacyPayments){const paymentColumns=new Set(db.prepare('PRAGMA table_info(payments)').all().map(c=>c.name));for(const [name,type] of Object.entries({refund_id:'TEXT',refund_status:'TEXT'}))if(!paymentColumns.has(name))db.exec(`ALTER TABLE payments ADD COLUMN ${name} ${type}`);}
+const orderItemColumns=new Set(db.prepare('PRAGMA table_info(order_items)').all().map(c=>c.name));
+if(!orderItemColumns.has('flash_deal_id'))db.exec('ALTER TABLE order_items ADD COLUMN flash_deal_id INTEGER');
+const productColumns=new Set(db.prepare('PRAGMA table_info(products)').all().map(c=>c.name));
+if(!productColumns.has('gallery'))db.exec("ALTER TABLE products ADD COLUMN gallery TEXT NOT NULL DEFAULT '[]'");
+db.exec("UPDATE orders SET subtotal=total WHERE subtotal=0 AND total>0; UPDATE orders SET order_number='OLD-'||printf('%07d',id) WHERE order_number IS NULL;");
+db.exec("UPDATE products SET category='Fashion & Clothing' WHERE category='Fashion'; UPDATE products SET category='Beauty & Skincare' WHERE category='Beauty';");
+db.exec("CREATE UNIQUE INDEX IF NOT EXISTS orders_order_number_unique ON orders(order_number);");
+if(hasLegacyPayments)db.exec("UPDATE orders SET payment_status='untracked' WHERE payment_status='pending' AND status NOT IN ('Pending Payment','Payment Failed') AND NOT EXISTS(SELECT 1 FROM payments WHERE payments.order_id=orders.id);");
+module.exports=db;
